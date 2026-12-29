@@ -1,12 +1,21 @@
 # -*- coding: utf-8 -*-
-"""桌宠主窗口：透明置顶、状态机（待机 / 散步 / 睡觉 / 开心 / 被拎起 / 下落）、鼠标交互。"""
+"""桌宠主窗口：透明置顶、状态机（待机 / 散步 / 睡觉 / 开心 / 被拎起 / 下落）、鼠标交互。
+
+动画说明（v0.1.1 流畅化）：
+- 逻辑刷新 60 帧/秒（Qt.PreciseTimer），窗口四周预留透明内边距，用于呼吸、挤压、摆动等程序化动效；
+- 走路：smoothstep 缓起缓停 + 步态相位由位移驱动（换脚随速度自然变快变慢）+ 身体起伏/前倾/挤压；
+- 待机：呼吸缩放 + 轻微摆动 + 三段式眨眼（程序混合半闭眼帧）；
+- 开心：下蹲蓄力 → 腾空（窗口整体上移）→ 落地阻尼回弹；
+- 状态切换 90ms 交叉淡入；透明区域不再依赖 setMask，直接由 Windows 分层窗口 alpha 穿透点击。
+"""
 from __future__ import annotations
 
+import math
 import random
 import time
 
-from PySide6.QtCore import QElapsedTimer, QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QPainter, QPixmap, QRegion, QTransform
+from PySide6.QtCore import QElapsedTimer, QPoint, QPointF, QRect, Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from bubble import SpeechBubble
@@ -22,9 +31,24 @@ FALL = "fall"
 # 站在地面上的状态（会自动贴住任务栏上沿）
 GROUNDED = (IDLE, WALK, SLEEP, HAPPY)
 
-TICK_MS = 30          # 约 33 帧/秒的逻辑刷新
-BLINK_MS = 160        # 眨眼持续时长
-WALK_ANIM_S = 0.16    # 走路两帧切换间隔
+TICK_MS = 16              # 约 60 帧/秒的逻辑刷新（PreciseTimer）
+TRANSITION_S = 0.09       # 状态切换交叉淡入时长（约 5 帧，够软化硬切又不产生明显叠影）
+SETTLE_S = 0.55           # 落地/停步后的阻尼回弹时长
+BLINK_STAGES = (          # 眨眼：半闭 → 全闭 → 半闭（半闭帧由 idle 与 blink 各 50% 混合）
+    ("blink_half", 0.045),
+    ("blink", 0.075),
+    ("blink_half", 0.06),
+)
+WALK_STRIDE_RATIO = 0.145 # 每走 0.145×显示尺寸 换一次脚
+HAPPY_ANT_S = 0.10        # 开心：下蹲蓄力
+HAPPY_AIR_S = 0.50        # 开心：腾空
+HAPPY_LAND_S = 0.30       # 开心：落地缓冲
+HAPPY_HOP_S = HAPPY_ANT_S + HAPPY_AIR_S + HAPPY_LAND_S   # 一次大跳 = 0.90s
+HAPPY_MINI_AT = 0.92      # 第二下小跳的起始时刻
+HAPPY_MINI_ANT_S = 0.06
+HAPPY_MINI_AIR_S = 0.30
+HAPPY_MINI_LAND_S = 0.22
+HAPPY_MINI_HOP_S = HAPPY_MINI_ANT_S + HAPPY_MINI_AIR_S + HAPPY_MINI_LAND_S  # 0.58s
 
 CLICK_LINES = [
     "咔哒！",
@@ -37,12 +61,35 @@ WAKE_LINES = ["嗯？我没睡着…", "哎呀，被叫醒啦～", "呼啊…几
 LAND_LINES = ["稳稳落地！", "哎哟～还好我结实", "重力真讨厌…", "安全着陆～"]
 
 
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return lo if v < lo else hi if v > hi else v
+
+
+def _smooth(u: float) -> float:
+    u = _clamp(u, 0.0, 1.0)
+    return u * u * (3.0 - 2.0 * u)
+
+
+def _blend_pix(a: QPixmap, b: QPixmap, t: float = 0.5) -> QPixmap:
+    """把两张同尺寸透明 pixmap 按 t 混合（用于生成半闭眼中间帧）。"""
+    out = QPixmap(a.size())
+    out.fill(Qt.transparent)
+    p = QPainter(out)
+    p.setOpacity(1.0 - t)
+    p.drawPixmap(0, 0, a)
+    p.setOpacity(t)
+    p.drawPixmap(0, 0, b)
+    p.end()
+    return out
+
+
 class PetWindow(QWidget):
     def __init__(self, cfg, frames: dict[str, QPixmap]) -> None:
         super().__init__(None)
         self.cfg = cfg
         self._frames = frames
         self._size = int(cfg.get("size", 128))
+        self._pad = max(10, int(round(self._size * 0.12)))  # 四周透明内边距（容纳动效，不裁切）
         self.menu: QMenu | None = None
 
         self.setWindowTitle("小卡尺机器人")
@@ -51,10 +98,10 @@ class PetWindow(QWidget):
         self._apply_window_flags()
 
         self.bubble = SpeechBubble()
-        self._build_scaled()
-        self.resize(self._size, self._size)
         self._cur_pix: QPixmap | None = None
         self._frame_key: str | None = None
+        self._build_scaled()
+        self.resize(self._size + 2 * self._pad, self._size + 2 * self._pad)
 
         # ---- 状态机字段
         self.state = IDLE
@@ -62,14 +109,38 @@ class PetWindow(QWidget):
         self._next_decide = self._rand_idle_wait()
         self.facing = 1
         self._walk_target_x = 0.0
-        self._walk_anim_t = 0.0
+        self._walk_start_x = 0.0
+        self._walk_dist = 0.0
+        self._walk_dur = 1.0
+        self._walk_stride = max(6.0, WALK_STRIDE_RATIO * self._size)
+        self._walk_phase = 0.0
         self._happy_duration = 1.4
+        self._happy_mini = False
 
-        # ---- 位置与物理
+        # ---- 位置与物理（fx/fy 始终指“角色图片区域”左上角，窗口 = 图片区域外扩 pad）
         self.fx = 0.0
         self.fy = 0.0
         self.vx = 0.0
         self.vy = 0.0
+        self._jump_y = 0.0          # 开心跳跃：窗口整体向上偏移（正数=向上）
+
+        # ---- 程序化动效参数
+        self._anim_t = 0.0
+        self._breath_phase = random.uniform(0.0, math.tau)
+        self._breath_period = 2.9
+        self._sway_phase = random.uniform(0.0, math.tau)
+        self._settle_t = 999.0      # 停步/落地后的阻尼回弹计时
+        self._settle_amp = 0.065
+        self._drag_angle = 0.0
+        self._fall_angle = 0.0
+        self._rp = {
+            "angle": 0.0, "sx": 1.0, "sy": 1.0, "dx": 0.0, "dy": 0.0,
+            "pivot": float(self._size),
+        }
+        self._prev_pix: QPixmap | None = None
+        self._prev_rp: dict | None = None
+        self._trans_t = 0.0
+        self._trans_dur = TRANSITION_S
 
         # ---- 鼠标拖拽
         self._pressed = False
@@ -79,9 +150,12 @@ class PetWindow(QWidget):
         self._vx_hist: list[tuple[float, float]] = []
 
         # ---- 互动 / 眨眼计时（单调时钟，不受系统时间调整影响）
-        self._last_interact = time.monotonic()
-        self._next_blink = time.monotonic() + random.uniform(2.5, 5.5)
-        self._blink_until = 0.0
+        now = time.monotonic()
+        self._last_interact = now
+        self._next_blink = now + random.uniform(2.2, 5.2)
+        self._blink_stage = -1
+        self._blink_stage_end = 0.0
+        self._last_bubble_rect = QRect()
 
         self._really_quit = False
         self._clock = QElapsedTimer()
@@ -91,9 +165,13 @@ class PetWindow(QWidget):
         self._place_initial()
 
         self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
+
+        self._compute_pose(0.0)
+        self._choose_frame(None)
 
     # ================================================================ 窗口设置
     def _apply_window_flags(self) -> None:
@@ -133,24 +211,25 @@ class PetWindow(QWidget):
             flags &= ~Qt.WindowStaysOnTopHint
         self.setWindowFlags(flags)
         if was_visible:
-            self.move(int(round(self.fx)), int(round(self.fy)))
+            self.move(self._win_target())
             self.show()
 
-    # ================================================================ 素材缩放与遮罩
+    # ================================================================ 素材缩放与混合帧
     def _build_scaled(self) -> None:
         s = self._size
         self._pix: dict[str, QPixmap] = {}
         self._pix_flip: dict[str, QPixmap] = {}
-        self._mask: dict[str, QRegion] = {}
         for name, pm in self._frames.items():
-            sp = pm.scaled(s, s, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            self._pix[name] = sp
-            self._mask[name] = QRegion(sp.mask())
-            if name in ("walk1", "walk2"):
-                fp = sp.transformed(QTransform().scale(-1, 1))
-                self._pix_flip[name] = fp
-                self._mask[name + "_flip"] = QRegion(fp.mask())
+            self._pix[name] = pm.scaled(s, s, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        # 半闭眼中间帧（idle 与 blink 各 50%）
+        self._pix["blink_half"] = _blend_pix(self._pix["idle"], self._pix["blink"], 0.5)
+        for name in ("walk1", "walk2"):
+            if name in self._pix:
+                self._pix_flip[name] = self._pix[name].transformed(QTransform().scale(-1.0, 1.0))
         self._frame_key = None
+        self._cur_pix = None
+        self._prev_pix = None
+        self._prev_rp = None
 
     def set_size(self, size: int) -> None:
         """改变显示尺寸，保持脚底中心位置不动。"""
@@ -161,12 +240,15 @@ class PetWindow(QWidget):
         cx = self.fx + old / 2
         bottom = self.fy + old
         self._size = size
+        self._pad = max(10, int(round(size * 0.12)))
         self._build_scaled()
-        self.resize(size, size)
+        self.resize(size + 2 * self._pad, size + 2 * self._pad)
         self.fx = cx - size / 2
         self.fy = bottom - size
+        self._walk_stride = max(6.0, WALK_STRIDE_RATIO * size)
+        self._compute_pose(0.0)
+        self._choose_frame(None)
         self._sync_pos()
-        self._refresh_pixmap(force=True)
         self.updateGeometry()
 
     # ================================================================ 屏幕与地面
@@ -189,14 +271,28 @@ class PetWindow(QWidget):
         self.touch()
         self.state = IDLE
         self._t_state = 0.0
+        self._settle_t = 999.0
+        self._jump_y = 0.0
         self._place_initial()
+        self._compute_pose(0.0)
+        self._choose_frame(None)
         self._sync_pos()
         self.show_pet()
 
     def show_pet(self) -> None:
-        self.move(int(round(self.fx)), int(round(self.fy)))
+        self.move(self._win_target())
         self.show()
         self.raise_()
+
+    def pet_rect(self) -> QRect:
+        """角色图片区域在屏幕上的矩形（不含透明内边距），用于气泡定位等。"""
+        return QRect(self.x() + self._pad, self.y() + self._pad, self._size, self._size)
+
+    def _win_target(self) -> QPoint:
+        return QPoint(
+            int(round(self.fx - self._pad)),
+            int(round(self.fy - self._pad - self._jump_y)),
+        )
 
     def _sync_pos(self) -> None:
         st = self.state
@@ -208,9 +304,9 @@ class PetWindow(QWidget):
             if right >= left:
                 self.fx = max(float(left), min(float(right), self.fx))
         if st != DRAG:
-            x, y = int(round(self.fx)), int(round(self.fy))
-            if x != self.x() or y != self.y():
-                self.move(x, y)
+            pos = self._win_target()
+            if pos.x() != self.x() or pos.y() != self.y():
+                self.move(pos)
 
     # ================================================================ 状态切换
     def touch(self) -> None:
@@ -221,22 +317,50 @@ class PetWindow(QWidget):
         return random.uniform(3.5, 9.0)
 
     def _walk_speed(self) -> float:
-        return 82.0 * self._size / 128.0    # 逻辑像素/秒
+        return 82.0 * self._size / 128.0    # 平均逻辑像素/秒
 
-    def enter_idle(self) -> None:
+    def _reset_blink(self, delay: tuple[float, float] = (1.8, 4.6)) -> None:
+        self._blink_stage = -1
+        self._next_blink = time.monotonic() + random.uniform(*delay)
+
+    def enter_idle(self, settle_amp: float = 0.06) -> None:
         self.state = IDLE
         self._t_state = 0.0
         self._next_decide = self._rand_idle_wait()
+        self._jump_y = 0.0
+        self._settle_t = 0.0
+        self._settle_amp = settle_amp
+        self._breath_period = random.uniform(2.5, 3.3)
+        self._reset_blink()
 
     def enter_sleep(self) -> None:
         self.state = SLEEP
         self._t_state = 0.0
+        self._jump_y = 0.0
+        self._settle_t = 999.0
+        self._breath_period = 4.2
+        self._reset_blink((99.0, 99.0))
         self.bubble.hide_now()
 
     def enter_happy(self, duration: float = 1.4) -> None:
+        already = self.state == HAPPY
         self.state = HAPPY
+        self._settle_t = 999.0
+        self._breath_period = 2.1
+        self._reset_blink((99.0, 99.0))
+        if already:
+            # 开心途中再次点击：不打断当前跳跃（避免瞬移），改为追加一次小跳或延长笑脸
+            if self._t_state < HAPPY_MINI_AT:
+                self._happy_mini = True
+                self._happy_duration = max(self._happy_duration, HAPPY_MINI_AT + HAPPY_MINI_HOP_S + 0.02, float(duration))
+            else:
+                self._happy_duration = max(self._happy_duration, self._t_state + 0.45)
+            return
         self._t_state = 0.0
-        self._happy_duration = duration
+        self._jump_y = 0.0
+        self._happy_mini = float(duration) >= 1.34
+        need = HAPPY_MINI_AT + HAPPY_MINI_HOP_S + 0.02 if self._happy_mini else float(duration)
+        self._happy_duration = max(float(duration), need)
 
     def enter_walk(self) -> None:
         geo = self._screen_geo()
@@ -258,7 +382,14 @@ class PetWindow(QWidget):
             target = self.fx + direction * dist
         self.facing = direction
         self._walk_target_x = max(left, min(right, target))
-        self._walk_anim_t = 0.0
+        self._walk_start_x = self.fx
+        self._walk_dist = abs(self._walk_target_x - self._walk_start_x)
+        self._walk_dur = max(0.25, self._walk_dist / max(1.0, self._walk_speed()))
+        self._walk_stride = max(6.0, WALK_STRIDE_RATIO * self._size)
+        self._walk_phase = 0.0
+        self._jump_y = 0.0
+        self._settle_t = 999.0
+        self._reset_blink((99.0, 99.0))
         self.state = WALK
         self._t_state = 0.0
 
@@ -274,28 +405,56 @@ class PetWindow(QWidget):
         dt = min(0.1, max(0.0, now - self._last_t))
         self._last_t = now
         self._t_state += dt
+        self._anim_t += dt
+        self._settle_t += dt
 
         st = self.state
         if st == IDLE:
-            self._tick_idle(dt)
+            self._tick_idle()
+            if self.state == IDLE:
+                self._update_blink(time.monotonic())
         elif st == WALK:
-            self._tick_walk(dt)
-        elif st == SLEEP:
-            pass
+            self._tick_walk()
         elif st == HAPPY:
             if self._t_state >= self._happy_duration:
-                self.enter_idle()
+                self.enter_idle(0.05)
         elif st == DRAG:
-            pass
+            self._tick_drag(dt)
         elif st == FALL:
             self._tick_fall(dt)
 
-        self._sync_pos()
-        self._refresh_pixmap()
-        if self.bubble.isVisible():
-            self.bubble.follow(self.geometry())
+        old_rp = self._rp
+        self._compute_pose(dt)
+        self._choose_frame(old_rp)
+        if self._prev_pix is not None:
+            self._trans_t += dt
+            if self._trans_t >= self._trans_dur:
+                self._prev_pix = None
+                self._prev_rp = None
 
-    def _tick_idle(self, dt: float) -> None:
+        self._sync_pos()
+        self.update()
+        if self.bubble.isVisible():
+            rect = self.pet_rect()
+            if rect != self._last_bubble_rect:
+                self._last_bubble_rect = QRect(rect)
+                self.bubble.follow(rect)
+
+    def _update_blink(self, now: float) -> None:
+        if self._blink_stage < 0:
+            if now >= self._next_blink:
+                self._blink_stage = 0
+                self._blink_stage_end = now + BLINK_STAGES[0][1]
+            return
+        while now >= self._blink_stage_end:
+            self._blink_stage += 1
+            if self._blink_stage >= len(BLINK_STAGES):
+                self._blink_stage = -1
+                self._next_blink = now + random.uniform(2.4, 5.8)
+                break
+            self._blink_stage_end = now + BLINK_STAGES[self._blink_stage][1]
+
+    def _tick_idle(self) -> None:
         if self._t_state < self._next_decide:
             return
         idle_for = time.monotonic() - self._last_interact
@@ -308,26 +467,30 @@ class PetWindow(QWidget):
         self._t_state = 0.0
         self._next_decide = self._rand_idle_wait()
 
-    def _tick_walk(self, dt: float) -> None:
-        speed = self._walk_speed()
-        self.fx += self.facing * speed * dt
-        self._walk_anim_t += dt
+    def _tick_walk(self) -> None:
+        if self._t_state >= self._walk_dur:
+            self.fx = self._walk_target_x
+            self.enter_idle(0.06)
+            # 位置在 _compute_pose 中按 smoothstep 曲线计算
 
-        geo = self._screen_geo()
-        left = float(geo.left())
-        right = float(geo.right() - self._size + 1)
-        reached = (self.facing > 0 and self.fx >= self._walk_target_x) or (
-            self.facing < 0 and self.fx <= self._walk_target_x
-        )
-        if reached or self.fx <= left or self.fx >= right:
-            self.fx = max(left, min(right, self.fx))
-            self.enter_idle()
+    def _tick_drag(self, dt: float) -> None:
+        """被拎起时像钟摆一样随拖动速度摆动。"""
+        now = time.monotonic()
+        recent = [(t, x) for t, x in self._vx_hist if now - t <= 0.12]
+        vx = 0.0
+        if len(recent) >= 2:
+            (t0, x0), (t1, x1) = recent[0], recent[-1]
+            if t1 - t0 > 0.01:
+                vx = (x1 - x0) / (t1 - t0)
+        target = _clamp(vx * 0.022, -12.0, 12.0)
+        self._drag_angle += (target - self._drag_angle) * min(1.0, dt * 10.0)
 
     def _tick_fall(self, dt: float) -> None:
         g = 3000.0 * self._size / 128.0
         self.vy = min(self.vy + g * dt, 2200.0)
         self.fx += self.vx * dt
         self.fy += self.vy * dt
+        self._fall_angle += (0.0 - self._fall_angle) * min(1.0, dt * 5.0)
 
         geo = self._screen_geo()
         left = float(geo.left() - self._size * 0.25)
@@ -344,17 +507,119 @@ class PetWindow(QWidget):
             self.vx = 0.0
             self.vy = 0.0
             self.touch()
-            self.enter_idle()
+            self.enter_idle(0.12)   # 落地压扁回弹更明显
             if random.random() < 0.55:
-                self.bubble.say(random.choice(LAND_LINES), 2400, self.geometry())
+                self.bubble.say(random.choice(LAND_LINES), 2400, self.pet_rect())
 
-    # ================================================================ 帧选择
-    def _refresh_pixmap(self, force: bool = False) -> None:
+    # ================================================================ 程序化姿态
+    def _compute_pose(self, dt: float) -> None:
+        """根据状态与时间计算当前绘制姿态：旋转 / 缩放（脚底或握点为锚点）/ 位移 / 跳跃。"""
+        st = self.state
+        s = float(self._size)
+        self._breath_phase += dt * math.tau / max(0.5, self._breath_period)
+        self._sway_phase += dt * math.tau / 5.3
+        b = math.sin(self._breath_phase)
+        sw = math.sin(self._sway_phase)
+
+        rp = {"angle": 0.0, "sx": 1.0, "sy": 1.0, "dx": 0.0, "dy": 0.0, "pivot": s}
+        jump = 0.0
+
+        if st == IDLE:
+            # 呼吸：以脚底为锚点轻微起伏 + 头部轻摆
+            rp["sy"] = 1.0 + 0.018 * b
+            rp["sx"] = 1.0 - 0.007 * b
+            rp["angle"] = 0.9 * sw
+            if self._settle_t < SETTLE_S:
+                t = self._settle_t
+                osc = math.exp(-6.0 * t) * math.cos(math.tau * 3.2 * t)
+                rp["sy"] *= 1.0 - self._settle_amp * osc
+                rp["sx"] *= 1.0 + self._settle_amp * 0.45 * osc
+
+        elif st == WALK:
+            u = _clamp(self._t_state / max(1e-3, self._walk_dur), 0.0, 1.0)
+            e = _smooth(u)
+            speed_norm = 4.0 * u * (1.0 - u)          # 速度曲线：0 → 1 → 0
+            self.fx = self._walk_start_x + self.facing * self._walk_dist * e
+            walked = self._walk_dist * e
+            phase = walked / self._walk_stride
+            self._walk_phase = phase
+            # 身体随步态起伏：迈步中段抬起，换脚瞬间落地
+            bob = abs(math.sin(math.pi * phase)) * 0.026 * s * (0.35 + 0.65 * speed_norm)
+            rp["dy"] = -bob
+            # 前倾 + 换脚时的左右小晃
+            rp["angle"] = self.facing * (
+                2.4 * speed_norm + 0.9 * math.sin(math.pi * phase) * speed_norm
+            )
+            c = math.cos(math.tau * phase)
+            rp["sy"] = 1.0 - 0.014 * c
+            rp["sx"] = 1.0 + 0.007 * c
+
+        elif st == SLEEP:
+            rp["sy"] = 1.0 + 0.024 * b
+            rp["sx"] = 1.0 - 0.010 * b
+            rp["angle"] = 0.8 * sw
+
+        elif st == HAPPY:
+            t = self._t_state
+            h = 0.26 * s
+            hop = None
+            if t < HAPPY_HOP_S or not self._happy_mini:
+                hop = self._hop_curve(t, HAPPY_ANT_S, HAPPY_AIR_S, HAPPY_LAND_S, h)
+            if hop is None and self._happy_mini and t >= HAPPY_MINI_AT:
+                hop = self._hop_curve(
+                    t - HAPPY_MINI_AT, HAPPY_MINI_ANT_S, HAPPY_MINI_AIR_S, HAPPY_MINI_LAND_S, 0.14 * s
+                )
+            if hop is not None:
+                jump, rp["sy"], rp["sx"] = hop
+            else:
+                rp["sy"] = 1.0 + 0.016 * b
+                rp["sx"] = 1.0 - 0.006 * b
+                rp["angle"] = 1.2 * sw
+
+        elif st == DRAG:
+            rp["pivot"] = 0.0                      # 以头顶握点为轴摆动
+            rp["angle"] = self._drag_angle
+            rp["dy"] = 0.8 * math.sin(self._sway_phase * 3.0)
+
+        elif st == FALL:
+            rp["pivot"] = s / 2.0                   # 以身体中心为轴
+            rp["angle"] = self._fall_angle
+            air = _clamp(self.vy / 2200.0, 0.0, 1.0)
+            rp["sy"] = 1.0 + 0.055 * air
+            rp["sx"] = 1.0 - 0.028 * air
+
+        self._jump_y = jump
+        self._rp = rp
+
+    @staticmethod
+    def _hop_curve(t: float, ant: float, air: float, land: float, h: float):
+        """一次跳跃的姿态曲线：返回 (jump_y, sy, sx)；不在跳跃区间内返回 None。"""
+        if t < 0.0 or t >= ant + air + land:
+            return None
+        if t < ant:                                   # 下蹲蓄力
+            k = _smooth(t / ant)
+            return 0.0, 1.0 - 0.14 * k, 1.0 + 0.055 * k
+        if t < ant + air:                             # 腾空：抛物线 + 起落拉伸
+            v = (t - ant) / air
+            jump = 4.0 * h * v * (1.0 - v)
+            stretch = 0.06 * (1.0 - 4.0 * v * (1.0 - v))
+            return jump, 1.0 + stretch, 1.0 - 0.5 * stretch
+        lt = t - ant - air                            # 落地：阻尼回弹
+        osc = math.exp(-5.0 * lt) * math.cos(math.tau * 3.2 * lt)
+        return 0.0, 1.0 - 0.15 * osc, 1.0 + 0.06 * osc
+
+    # ================================================================ 帧选择与切换
+    @staticmethod
+    def _base_name(key: str) -> str:
+        base = key[:-5] if key.endswith("_flip") else key
+        return "idle" if base in ("blink", "blink_half") else base
+
+    def _choose_frame(self, old_rp: dict | None) -> None:
         st = self.state
         name = "idle"
         flip = False
         if st == WALK:
-            idx = int(self._walk_anim_t / WALK_ANIM_S) % 2
+            idx = int(self._walk_phase) % 2
             name = "walk1" if idx == 0 else "walk2"
             flip = self.facing < 0
         elif st == SLEEP:
@@ -364,33 +629,71 @@ class PetWindow(QWidget):
         elif st in (DRAG, FALL):
             name = "drag"
         else:
-            now = time.monotonic()
-            if now >= self._next_blink:
-                self._blink_until = now + BLINK_MS / 1000.0
-                self._next_blink = now + random.uniform(2.8, 6.0)
-            if now < self._blink_until:
+            if self._blink_stage == 0 or self._blink_stage == 2:
+                name = "blink_half"
+            elif self._blink_stage == 1:
                 name = "blink"
 
         key = name + ("_flip" if flip else "")
-        if not force and key == self._frame_key:
+        if key == self._frame_key:
             return
-        self._frame_key = key
 
-        if flip:
-            self._cur_pix = self._pix_flip[name]
-            mask = self._mask[name + "_flip"]
+        old_key = self._frame_key
+        fade = False
+        if self._cur_pix is not None and old_key is not None and old_rp is not None:
+            old_base = self._base_name(old_key)
+            new_base = self._base_name(key)
+            old_walk = old_base in ("walk1", "walk2")
+            new_walk = new_base in ("walk1", "walk2")
+            if old_walk and new_walk:
+                fade = False                       # 换脚步帧保持利落，不叠影
+            elif old_base != new_base:
+                fade = True
+
+        if fade:
+            self._prev_pix = self._cur_pix
+            self._prev_rp = dict(old_rp)
+            self._trans_t = 0.0
+            self._trans_dur = TRANSITION_S
         else:
-            self._cur_pix = self._pix[name]
-            mask = self._mask[name]
-        self.setMask(mask)
-        self.update()
+            self._prev_pix = None
+            self._prev_rp = None
+
+        self._frame_key = key
+        if flip and name in self._pix_flip:
+            self._cur_pix = self._pix_flip[name]
+        else:
+            self._cur_pix = self._pix.get(name, self._pix["idle"])
+
+    # ================================================================ 绘制
+    def _draw_pose(self, painter: QPainter, pix: QPixmap, rp: dict, opacity: float) -> None:
+        if pix is None or opacity <= 0.001:
+            return
+        s = float(self._size)
+        pivot = float(rp.get("pivot", s))
+        painter.save()
+        painter.setOpacity(opacity)
+        painter.translate(self._pad + s / 2.0 + float(rp.get("dx", 0.0)), self._pad + pivot + float(rp.get("dy", 0.0)))
+        if rp.get("angle", 0.0):
+            painter.rotate(float(rp["angle"]))
+        sx, sy = float(rp.get("sx", 1.0)), float(rp.get("sy", 1.0))
+        if sx != 1.0 or sy != 1.0:
+            painter.scale(sx, sy)
+        painter.drawPixmap(QPointF(-s / 2.0, -pivot), pix)
+        painter.restore()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         if self._cur_pix is None:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        painter.drawPixmap(0, 0, self._cur_pix)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        if self._prev_pix is not None and self._prev_rp is not None and self._trans_dur > 0:
+            k = _clamp(self._trans_t / self._trans_dur, 0.0, 1.0)
+            self._draw_pose(painter, self._prev_pix, self._prev_rp, 1.0 - k)
+            self._draw_pose(painter, self._cur_pix, self._rp, k)
+        else:
+            self._draw_pose(painter, self._cur_pix, self._rp, 1.0)
         painter.end()
 
     # ================================================================ 鼠标交互
@@ -414,13 +717,16 @@ class PetWindow(QWidget):
             self._dragging = True
             self.state = DRAG
             self._t_state = 0.0
+            self._jump_y = 0.0
+            self._prev_pix = None
+            self._prev_rp = None
             self.vx = 0.0
             self.vy = 0.0
             self.touch()
             self.bubble.hide_now()
         if self._dragging:
             pos = gp - self._drag_offset
-            self.fx, self.fy = float(pos.x()), float(pos.y())
+            self.fx, self.fy = float(pos.x()) + self._pad, float(pos.y()) + self._pad
             self.move(pos)
             now = time.monotonic()
             self._vx_hist.append((now, float(gp.x())))
@@ -445,6 +751,7 @@ class PetWindow(QWidget):
                     vx = (x1 - x0) / (t1 - t0)
             self.vx = max(-850.0, min(850.0, vx * 0.55))
             self.vy = 0.0
+            self._fall_angle = self._drag_angle
             self.state = FALL
             self._t_state = 0.0
         else:
@@ -455,15 +762,15 @@ class PetWindow(QWidget):
         self.touch()
         if self.state == SLEEP:
             self.enter_happy(1.2)
-            self.bubble.say(random.choice(WAKE_LINES), 2400, self.geometry())
+            self.bubble.say(random.choice(WAKE_LINES), 2400, self.pet_rect())
         else:
             self.enter_happy(1.4)
             if random.random() < 0.6:
-                self.bubble.say(random.choice(CLICK_LINES), 2200, self.geometry())
+                self.bubble.say(random.choice(CLICK_LINES), 2200, self.pet_rect())
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
         # 双击 = 再来一次开心（避免触发两次点击的怪异感）
         self.touch()
         self.enter_happy(1.6)
-        self.bubble.say(random.choice(["嘿嘿嘿～", "双倍开心！"]), 2200, self.geometry())
+        self.bubble.say(random.choice(["嘿嘿嘿～", "双倍开心！"]), 2200, self.pet_rect())
         event.accept()
