@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "小卡尺机器人"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.1"
 
 DEFAULT_CONFIG = {
     "size": 128,                      # 桌宠显示尺寸（逻辑像素），可选 96 / 128 / 160 / 192

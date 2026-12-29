@@ -152,19 +152,19 @@ class PetMenu(QObject):
         self.pet.touch()
         if self.pet.state != "drag":
             self.pet.enter_happy(1.5)
-        self.pet.bubble.say(random.choice(FEED_LINES), 2600, self.pet.geometry())
+        self.pet.bubble.say(random.choice(FEED_LINES), 2600, self.pet.pet_rect())
 
     def _on_pat(self) -> None:
         self.pet.touch()
         if self.pet.state != "drag":
             self.pet.enter_happy(1.3)
-        self.pet.bubble.say(random.choice(PAT_LINES), 2400, self.pet.geometry())
+        self.pet.bubble.say(random.choice(PAT_LINES), 2400, self.pet.pet_rect())
 
     def _on_sleep_toggle(self) -> None:
         if self.pet.state == "sleep":
             self.pet.touch()
             self.pet.enter_happy(1.2)
-            self.pet.bubble.say("早上好！我醒啦～", 2200, self.pet.geometry())
+            self.pet.bubble.say("早上好！我醒啦～", 2200, self.pet.pet_rect())
         else:
             self.pet.touch()
             self.pet.enter_sleep()
@@ -202,11 +202,11 @@ class PetMenu(QObject):
     def _on_remind_now(self) -> None:
         text = self.reminders.fire("water")
         self.pet.celebrate()
-        self.pet.bubble.say(text, 8000, self.pet.geometry())
+        self.pet.bubble.say(text, 8000, self.pet.pet_rect())
 
     def _on_reset(self) -> None:
         self.pet.reset_position()
-        self.pet.bubble.say("回到老位置啦～", 2000, self.pet.geometry())
+        self.pet.bubble.say("回到老位置啦～", 2000, self.pet.pet_rect())
 
     def _on_about(self) -> None:
         QMessageBox.about(
@@ -238,7 +238,7 @@ def create_tray(app, pet, pet_menu: PetMenu, frames) -> QSystemTrayIcon | None:
             pet.show_pet()
             if pet.state != "drag":
                 pet.enter_happy(1.3)
-            pet.bubble.say(random.choice(TRAY_LINES), 2200, pet.geometry())
+            pet.bubble.say(random.choice(TRAY_LINES), 2200, pet.pet_rect())
 
     tray.activated.connect(_on_activated)
     tray.show()

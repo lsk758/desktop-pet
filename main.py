@@ -66,14 +66,14 @@ def main() -> int:
     def on_remind(text: str) -> None:
         pet.celebrate()
         pet.touch()
-        pet.bubble.say(text, 9000, pet.geometry())
+        pet.bubble.say(text, 9000, pet.pet_rect())
 
     reminders.remind.connect(on_remind)
 
     pet.show_pet()
 
     # 启动问候
-    QTimer.singleShot(700, lambda: pet.bubble.say("嗨，我是小卡尺！右键可以打开菜单哦～", 3200, pet.geometry()))
+    QTimer.singleShot(700, lambda: pet.bubble.say("嗨，我是小卡尺！右键可以打开菜单哦～", 3200, pet.pet_rect()))
 
     # 冒烟测试模式：PET_SMOKE_TEST=1 时 6 秒后自动退出（用于自动化检查）
     if os.environ.get("PET_SMOKE_TEST") == "1":
