@@ -24,6 +24,9 @@ if (-not (Test-Path (Join-Path $root "assets\icon.ico"))) {
     --specpath $work `
     (Join-Path $root "main.py")
 
-Copy-Item (Join-Path $root "config.json") (Join-Path $dist "config.json") -Force
+# 已有 config.json（用户自己调过的设置）时不覆盖，首次打包才复制默认配置
+if (-not (Test-Path (Join-Path $dist "config.json"))) {
+    Copy-Item (Join-Path $root "config.json") (Join-Path $dist "config.json") -Force
+}
 Copy-Item (Join-Path $root "README.md") (Join-Path $dist "使用说明.md") -Force
 Write-Host "打包完成：$(Join-Path $dist '小卡尺机器人.exe')"
