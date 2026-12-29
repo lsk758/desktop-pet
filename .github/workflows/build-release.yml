@@ -54,17 +54,26 @@ jobs:
         shell: pwsh
         run: pwsh -File tools/build_exe.ps1 -Python python
 
-      - name: Publish release
+      - name: Clean misnamed assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cmd /c "gh release view v0.1.0 >nul 2>&1"
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release v0.1.0 already exists, skip."
-          } else {
-            gh release create v0.1.0 "dist/小卡尺机器人.exe" "dist/config.json" "dist/使用说明.md" --title "v0.1.0 · 小卡尺机器人" --notes-file RELEASE_NOTES.md
-          }
+          cmd /c "gh release delete-asset v0.1.0 default.exe --yes >nul 2>&1"
+          cmd /c "gh release delete-asset v0.1.0 default.md --yes >nul 2>&1"
+          Write-Host "cleanup done"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: "v0.1.0 · 小卡尺机器人"
+          body_path: RELEASE_NOTES.md
+          files: |
+            dist/小卡尺机器人.exe
+            dist/config.json
+            dist/使用说明.md
+          overwrite_files: true
 
       - name: Commit generated assets
         shell: pwsh

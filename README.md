@@ -11,7 +11,7 @@
 - 状态机：待机（随机眨眼）、自由散步（两帧走路动画 + 自动翻转朝向）、自动睡觉、开心跳跃、被拎起、松手下落（带重力与边缘反弹）
 - 左键点击：互动（睡觉时会被叫醒）；双击：双倍开心
 - 按住左键拖动：拎起，松手后会落到任务栏上沿
-- 右键菜单 / 系统托盘：喂颗能量螺丝、摸摸头、去睡觉/叫醒、自由散步开关、大小切换（96 / 128 / 160 / 192）、始终置顶、健康提醒（喝水 45 分钟 / 久坐 60 分钟、现在提醒一次）、回到右下角、关于、退出
+- 右键菜单 / 系统托盘：喂颗能量螺丝、摸摸头、去睡觉/叫醒、自由散步开关、大小切换（96 / 128 / 160 / 192）、始终置顶、健康提醒（喝水 45 分钟 / 久坐 60 分钟、“现在提醒我一次”）、回到右下角、关于、退出
 - 对话气泡：跟随桌宠头顶，自动消失，不抢焦点、不挡鼠标
 - `config.json` 持久化所有设置；单实例运行
 
@@ -33,8 +33,7 @@ desktop-pet/
 ├─ assets/
 │  ├─ source/               # 1536×1536 原图母版（7 张）
 │  ├─ frames/               # 256×256 透明底序列帧 + frames.json
-│  ├─ icon.ico              # exe 图标
-│  └─ preview_frames.png    # 全部动作帧的棋盘格预览
+│  └─ icon.ico              # exe 图标
 └─ tools/
    ├─ prepare_assets.py     # 原图 → 统一体型透明底序列帧
    ├─ make_icon.py          # 从 idle 帧生成多尺寸 icon.ico
@@ -106,7 +105,7 @@ pip install pyinstaller
 pwsh -File tools\build_exe.ps1
 ```
 
-- 产物在 `dist\`：`小卡尺机器人.exe`（约 37 MB，单文件、双击即用，内置 7 张动作帧与图标）+ `config.json` + `使用说明.md`
+- 产物在 `dist\`：`小卡尺机器人.exe`（约 37–40 MB，单文件、双击即用，内置 7 张动作帧与图标）+ `config.json` + `使用说明.md`
 - exe 没有数字签名，首次运行 Windows 可能提示“未知开发者”，点“更多信息 → 仍要运行”即可
 - 单文件 exe 启动时会先解压到临时目录，首次出现桌宠约需 3–4 秒
 
@@ -139,7 +138,7 @@ dist\
 1. 安装依赖（pillow / numpy / PySide6-Essentials / pyinstaller）
 2. 下载原图母版 → `prepare_assets.py` 生成动作帧 → `make_icon.py` 生成图标
 3. `build_exe.ps1` 打包 `小卡尺机器人.exe`
-4. 若 `v0.1.0` Release 不存在，则用 `gh release create` 发布并上传 exe
+4. 用 `softprops/action-gh-release` 发布 Release 并上传 `小卡尺机器人.exe`、`config.json`、`使用说明.md`（已存在则覆盖更新）
 5. 把生成的原图、动作帧、图标自动提交回仓库（`[skip ci]` 不触发循环）
 
 也就是：改完代码 push 一次，云端自动出最新 exe 和 Release。
