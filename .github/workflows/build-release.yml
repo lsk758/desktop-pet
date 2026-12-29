@@ -62,6 +62,16 @@ jobs:
         shell: pwsh
         run: pwsh -File tools/build_exe.ps1 -Python python
 
+      - name: Stage release assets (ASCII names)
+        shell: pwsh
+        run: |
+          # GitHub Release 上传接口会把非 ASCII 附件名改写成 default.*，这里先复制成英文名
+          New-Item -ItemType Directory -Force -Path dist/release | Out-Null
+          Copy-Item "dist/小卡尺机器人.exe" "dist/release/xiaokachi-pet-v0.1.0.exe" -Force
+          Copy-Item "dist/config.json" "dist/release/config.json" -Force
+          Copy-Item "dist/使用说明.md" "dist/release/README.md" -Force
+          Get-ChildItem dist/release | ForEach-Object { Write-Host $_.Name $_.Length }
+
       - name: Clean misnamed assets
         shell: pwsh
         env:
@@ -78,9 +88,9 @@ jobs:
           name: "v0.1.0 · 小卡尺机器人"
           body_path: RELEASE_NOTES.md
           files: |
-            dist/小卡尺机器人.exe
-            dist/config.json
-            dist/使用说明.md
+            dist/release/xiaokachi-pet-v0.1.0.exe
+            dist/release/config.json
+            dist/release/README.md
           overwrite_files: true
 
       - name: Commit generated assets

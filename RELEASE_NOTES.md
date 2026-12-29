@@ -12,9 +12,9 @@
 ### 下载文件
 | 文件 | 说明 |
 |---|---|
-| `小卡尺机器人.exe` | Windows 单文件版，双击即用，无需安装 Python（约 37 MB） |
+| `xiaokachi-pet-v0.1.0.exe` | Windows 单文件版，双击即用，无需安装 Python（约 40 MB） |
 | `config.json` | 与 exe 放同一目录；可手动改，也可在右键菜单里调 |
-| `使用说明.md` | 功能、交互、配置项、打包与 CI 说明 |
+| `README.md` | 使用说明：功能、交互、配置项、打包与 CI 说明（即仓库 README） |
 
 ### 使用提示
 - exe 未做数字签名，首次运行如遇 Windows SmartScreen 提示，请点“更多信息 → 仍要运行”

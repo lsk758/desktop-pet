@@ -3,7 +3,7 @@
 一只住在 Windows 桌面上的工业风小宠物：圆滚滚的游标卡尺方脑袋、头顶橙色小齿轮天线，会在任务栏上方散步、打盹、被拎起来，还会提醒你喝水和起身活动。
 
 - 仓库：<https://github.com/lsk758/desktop-pet>
-- 下载：到 [Releases](https://github.com/lsk758/desktop-pet/releases) 页面下载 `小卡尺机器人.exe`，双击即用（无需安装 Python）
+- 下载：到 [Releases](https://github.com/lsk758/desktop-pet/releases) 页面下载 `xiaokachi-pet-v0.1.0.exe`，双击即用（无需安装 Python）
 
 ## 功能（v0.1）
 
@@ -121,7 +121,7 @@ pwsh -File tools\build_exe.ps1
 
 ```
 dist\
-├─ 小卡尺机器人.exe
+├─ xiaokachi-pet-v0.1.0.exe
 └─ assets\
    └─ frames\
       ├─ idle.png     ← 必须同名：idle / blink / walk1 / walk2 / sleep / happy / drag
@@ -138,7 +138,7 @@ dist\
 1. 安装依赖（pillow / numpy / PySide6-Essentials / pyinstaller）
 2. 若仓库里缺少动作帧素材，则下载原图母版 → `prepare_assets.py` 生成动作帧 → `make_icon.py` 生成图标（正常情况直接用已提交的素材，跳过下载）
 3. `build_exe.ps1` 打包 `小卡尺机器人.exe`
-4. 用 `softprops/action-gh-release` 发布 Release 并上传 `小卡尺机器人.exe`、`config.json`、`使用说明.md`（已存在则覆盖更新）
+4. 复制成英文附件名并用 `softprops/action-gh-release` 发布 Release，上传 `xiaokachi-pet-v0.1.0.exe`、`config.json`、`README.md`（GitHub 附件名不支持中文，上传前自动复制为英文名；已存在则覆盖更新）
 5. 把生成的原图、动作帧、图标自动提交回仓库（`[skip ci]` 不触发循环）
 
 也就是：改完代码 push 一次，云端自动出最新 exe 和 Release。
