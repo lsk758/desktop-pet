@@ -1,0 +1,9 @@
+{
+  "size": 128,
+  "always_on_top": true,
+  "walk_enabled": true,
+  "sleep_after_seconds": 60,
+  "reminders_enabled": true,
+  "water_reminder_minutes": 45,
+  "sit_reminder_minutes": 60
+}
