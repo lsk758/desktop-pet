@@ -77,8 +77,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cmd /c "gh release delete-asset v0.1.1 default.exe --yes >nul 2>&1"
-          cmd /c "gh release delete-asset v0.1.1 default.md --yes >nul 2>&1"
+          # Release 还不存在或旧附件不存在时 gh 会返回非 0，这里强制 exit /b 0 忽略
+          cmd /c "gh release delete-asset v0.1.1 default.exe --yes >nul 2>&1 & exit /b 0"
+          cmd /c "gh release delete-asset v0.1.1 default.md --yes >nul 2>&1 & exit /b 0"
           Write-Host "cleanup done"
 
       - name: Publish release
