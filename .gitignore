@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+dist/
+*.spec
+
+# 本地备用：base64 文本版动作帧（CI 会生成真正的 PNG，无需提交）
+assets/encoded/
