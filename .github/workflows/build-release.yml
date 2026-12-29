@@ -1,8 +1,7 @@
 name: Build & Release
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -67,7 +66,7 @@ jobs:
         run: |
           # GitHub Release 上传接口会把非 ASCII 附件名改写成 default.*，这里先复制成英文名
           New-Item -ItemType Directory -Force -Path dist/release | Out-Null
-          Copy-Item "dist/小卡尺机器人.exe" "dist/release/xiaokachi-pet-v0.1.0.exe" -Force
+          Copy-Item "dist/小卡尺机器人.exe" "dist/release/xiaokachi-pet-v0.1.1.exe" -Force
           Copy-Item "dist/config.json" "dist/release/config.json" -Force
           Copy-Item "dist/使用说明.md" "dist/release/README.md" -Force
           Get-ChildItem dist/release | ForEach-Object { Write-Host $_.Name $_.Length }
@@ -77,18 +76,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cmd /c "gh release delete-asset v0.1.0 default.exe --yes >nul 2>&1"
-          cmd /c "gh release delete-asset v0.1.0 default.md --yes >nul 2>&1"
+          cmd /c "gh release delete-asset v0.1.1 default.exe --yes >nul 2>&1"
+          cmd /c "gh release delete-asset v0.1.1 default.md --yes >nul 2>&1"
           Write-Host "cleanup done"
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0
-          name: "v0.1.0 · 小卡尺机器人"
+          tag_name: v0.1.1
+          name: "v0.1.1 · 小卡尺机器人"
           body_path: RELEASE_NOTES.md
           files: |
-            dist/release/xiaokachi-pet-v0.1.0.exe
+            dist/release/xiaokachi-pet-v0.1.1.exe
             dist/release/config.json
             dist/release/README.md
           overwrite_files: true
