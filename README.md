@@ -136,7 +136,7 @@ dist\
 推送到 `main` 分支后，`.github/workflows/build-release.yml` 会在 Windows 云端自动完成：
 
 1. 安装依赖（pillow / numpy / PySide6-Essentials / pyinstaller）
-2. 下载原图母版 → `prepare_assets.py` 生成动作帧 → `make_icon.py` 生成图标
+2. 若仓库里缺少动作帧素材，则下载原图母版 → `prepare_assets.py` 生成动作帧 → `make_icon.py` 生成图标（正常情况直接用已提交的素材，跳过下载）
 3. `build_exe.ps1` 打包 `小卡尺机器人.exe`
 4. 用 `softprops/action-gh-release` 发布 Release 并上传 `小卡尺机器人.exe`、`config.json`、`使用说明.md`（已存在则覆盖更新）
 5. 把生成的原图、动作帧、图标自动提交回仓库（`[skip ci]` 不触发循环）

@@ -26,25 +26,33 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pillow numpy PySide6-Essentials pyinstaller
 
-      - name: Download source art and prepare assets
+      - name: Prepare assets (if missing)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path assets/source | Out-Null
-          $map = [ordered]@{
-            "idle.png"  = "https://aka.doubaocdn.com/s/Mf7LtMrSIk"
-            "blink.png" = "https://aka.doubaocdn.com/s/LTVXs3prjs"
-            "walk1.png" = "https://aka.doubaocdn.com/s/vU65fopAl5"
-            "walk2.png" = "https://aka.doubaocdn.com/s/ri0myCUUv0"
-            "sleep.png" = "https://aka.doubaocdn.com/s/mmkPANlBqS"
-            "happy.png" = "https://aka.doubaocdn.com/s/xOChUkqe55"
-            "drag.png"  = "https://aka.doubaocdn.com/s/jEVCSNQ5cZ"
+          if (-not (Test-Path "assets/frames/idle.png")) {
+            if (-not (Test-Path "assets/source/idle.png")) {
+              New-Item -ItemType Directory -Force -Path assets/source | Out-Null
+              $map = [ordered]@{
+                "idle.png"  = "https://aka.doubaocdn.com/s/Mf7LtMrSIk"
+                "blink.png" = "https://aka.doubaocdn.com/s/LTVXs3prjs"
+                "walk1.png" = "https://aka.doubaocdn.com/s/vU65fopAl5"
+                "walk2.png" = "https://aka.doubaocdn.com/s/ri0myCUUv0"
+                "sleep.png" = "https://aka.doubaocdn.com/s/mmkPANlBqS"
+                "happy.png" = "https://aka.doubaocdn.com/s/xOChUkqe55"
+                "drag.png"  = "https://aka.doubaocdn.com/s/jEVCSNQ5cZ"
+              }
+              foreach ($k in $map.Keys) {
+                Invoke-WebRequest -Uri $map[$k] -OutFile "assets/source/$k"
+                Write-Host "downloaded $k -> $((Get-Item "assets/source/$k").Length) bytes"
+              }
+            }
+            python tools/prepare_assets.py
+          } else {
+            Write-Host "assets/frames already prepared in repo, skip download & prepare."
           }
-          foreach ($k in $map.Keys) {
-            Invoke-WebRequest -Uri $map[$k] -OutFile "assets/source/$k"
-            Write-Host "downloaded $k -> $((Get-Item "assets/source/$k").Length) bytes"
+          if (-not (Test-Path "assets/icon.ico")) {
+            python tools/make_icon.py
           }
-          python tools/prepare_assets.py
-          python tools/make_icon.py
 
       - name: Compile check
         shell: pwsh
